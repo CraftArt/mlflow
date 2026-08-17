@@ -114,27 +114,35 @@ class TaskWatcher:
         Core processing: parse task dir, check idempotency, log to MLflow.
 
         Uses the mtime of task_metadata.json as the version stamp.
+
+        The entire body is wrapped in a catch-all guard: this method runs on
+        the flush thread, and any uncaught exception (TOCTOU race on the
+        metadata file, state-file corruption, MLflow errors, ...) would
+        silently kill the thread and stop all logging forever.
         """
-        metadata_path = task_dir / METADATA_FILE
-        if not metadata_path.exists():
-            return
-
-        mtime = metadata_path.stat().st_mtime
-        task_id = task_dir.name
-
-        if self._state.is_processed(task_id, mtime):
-            logger.debug("Task %s already processed (mtime=%.3f), skipping", task_id, mtime)
-            return
-
-        run_data = extract_run_data(task_dir)
-        if run_data is None:
-            logger.warning("Could not extract run data for task %s", task_id)
-            return
-
         try:
-            log_task_to_mlflow(run_data, self.config)
-            self._state.mark_processed(task_id, mtime)
-            self._state.save()
-            logger.info("Processed task %s → MLflow", task_id)
+            metadata_path = task_dir / METADATA_FILE
+            if not metadata_path.exists():
+                return
+
+            mtime = metadata_path.stat().st_mtime
+            task_id = task_dir.name
+
+            if self._state.is_processed(task_id, mtime):
+                logger.debug("Task %s already processed (mtime=%.3f), skipping", task_id, mtime)
+                return
+
+            run_data = extract_run_data(task_dir)
+            if run_data is None:
+                logger.warning("Could not extract run data for task %s", task_id)
+                return
+
+            try:
+                log_task_to_mlflow(run_data, self.config)
+                self._state.mark_processed(task_id, mtime)
+                self._state.save()
+                logger.info("Processed task %s → MLflow", task_id)
+            except Exception:
+                logger.exception("Failed to log task %s to MLflow", task_id)
         except Exception:
-            logger.exception("Failed to log task %s to MLflow", task_id)
+            logger.exception("Unhandled error while processing task dir %s", task_dir)

@@ -101,3 +101,25 @@ def test_process_task_dir_ignores_missing_metadata(mock_log, tmp_path: Path):
 
     watcher.process_task_dir(task_dir)
     mock_log.assert_not_called()
+
+
+@patch("watcher.watcher.log_task_to_mlflow")
+@patch("watcher.watcher.extract_run_data", side_effect=RuntimeError("boom"))
+def test_process_task_dir_does_not_propagate_exceptions(mock_extract, mock_log, tmp_path: Path):
+    """Any exception inside process_task_dir must be caught, not raised.
+
+    This method runs on the flush thread; an uncaught exception (e.g. a
+    TOCTOU race where the metadata file is deleted between the exists()
+    check and stat(), or a corrupt state file) would silently kill the
+    thread and stop all logging forever.
+    """
+    config = _make_config(tmp_path)
+    watcher = TaskWatcher(config)
+
+    task_dir = tmp_path / "tasks" / "test-task"
+    _write_task_files(task_dir)
+
+    # Must NOT raise, even though extract_run_data blows up.
+    watcher.process_task_dir(task_dir)
+
+    mock_log.assert_not_called()
