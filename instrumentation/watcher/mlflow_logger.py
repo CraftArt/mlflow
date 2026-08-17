@@ -24,6 +24,7 @@ def log_task_to_mlflow(run_data: dict, config: WatcherConfig) -> str:
         The MLflow run ID.
     """
     mlflow.set_tracking_uri(config.tracking_uri)
+    mlflow.set_experiment(config.experiment_name)
 
     task_id = run_data["task_id"]
     params: dict[str, str] = run_data["params"]

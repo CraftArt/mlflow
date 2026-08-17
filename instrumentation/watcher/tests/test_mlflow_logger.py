@@ -49,6 +49,7 @@ def test_log_task_creates_run(mock_mlflow, tmp_path: Path):
 
     assert run_id == "run-123"
     mock_mlflow.set_tracking_uri.assert_called_once_with("http://localhost:5002")
+    mock_mlflow.set_experiment.assert_called_once_with("roocode-traces")
     mock_mlflow.log_param.assert_called()
     mock_mlflow.log_metric.assert_called()
     mock_mlflow.log_artifact.assert_called()
