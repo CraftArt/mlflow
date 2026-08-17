@@ -1,0 +1,140 @@
+"""File watcher that monitors Roo-Code task directories and logs to MLflow."""
+
+import logging
+import threading
+import time
+from pathlib import Path
+
+from watchdog.events import FileSystemEventHandler
+from watchdog.observers import Observer
+
+from .config import WatcherConfig
+from .mlflow_logger import log_task_to_mlflow
+from .parsers import extract_run_data
+from .state import WatcherState
+
+logger = logging.getLogger(__name__)
+
+METADATA_FILE = "task_metadata.json"
+
+
+class _TaskDirHandler(FileSystemEventHandler):
+    """Watchdog handler that debounces and dispatches task dir changes."""
+
+    def __init__(self, watcher: "TaskWatcher"):
+        super().__init__()
+        self._watcher = watcher
+        self._pending: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def on_modified(self, event):
+        if event.is_directory:
+            return
+        path = Path(event.src_path)
+        if path.name != METADATA_FILE:
+            return
+        task_dir = path.parent
+        task_id = task_dir.name
+        with self._lock:
+            self._pending[task_id] = time.time()
+
+    def on_created(self, event):
+        if event.is_directory:
+            return
+        path = Path(event.src_path)
+        if path.name != METADATA_FILE:
+            return
+        task_dir = path.parent
+        task_id = task_dir.name
+        with self._lock:
+            self._pending[task_id] = time.time()
+
+    def flush(self):
+        """Process all pending task dirs that have been quiet for debounce_seconds."""
+        now = time.time()
+        with self._lock:
+            ready = {
+                tid: ts
+                for tid, ts in self._pending.items()
+                if now - ts >= self._watcher.config.debounce_seconds
+            }
+            for tid in ready:
+                del self._pending[tid]
+
+        for task_id in ready:
+            task_dir = self._watcher.config.global_storage_path / "tasks" / task_id
+            if task_dir.exists():
+                self._watcher.process_task_dir(task_dir)
+
+
+class TaskWatcher:
+    """Watches Roo-Code task directories and logs changes to MLflow."""
+
+    def __init__(self, config: WatcherConfig):
+        self.config = config
+        self._state = WatcherState(config.state_file)
+        self._state.load()
+        self._observer: Observer | None = None
+        self._handler: _TaskDirHandler | None = None
+        self._flush_thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        """Start watching the tasks directory."""
+        tasks_dir = self.config.global_storage_path / "tasks"
+        tasks_dir.mkdir(parents=True, exist_ok=True)
+
+        self._handler = _TaskDirHandler(self)
+        self._observer = Observer()
+        self._observer.schedule(self._handler, str(tasks_dir), recursive=True)
+        self._observer.start()
+        logger.info("Watching %s for task changes", tasks_dir)
+
+        # Periodic flush thread
+        self._flush_thread = threading.Thread(target=self._flush_loop, daemon=True)
+        self._flush_thread.start()
+
+    def stop(self) -> None:
+        """Stop watching and flush remaining events."""
+        if self._observer:
+            self._observer.stop()
+            self._observer.join()
+        if self._handler:
+            self._handler.flush()
+        logger.info("Watcher stopped")
+
+    def _flush_loop(self) -> None:
+        """Periodically flush pending events."""
+        while True:
+            time.sleep(1.0)
+            if self._handler:
+                self._handler.flush()
+
+    def process_task_dir(self, task_dir: Path) -> None:
+        """
+        Core processing: parse task dir, check idempotency, log to MLflow.
+
+        Uses the mtime of task_metadata.json as the version stamp.
+        """
+        metadata_path = task_dir / METADATA_FILE
+        if not metadata_path.exists():
+            return
+
+        mtime = metadata_path.stat().st_mtime
+        task_id = task_dir.name
+
+        if self._state.is_processed(task_id, mtime):
+            logger.debug("Task %s already processed (mtime=%.3f), skipping", task_id, mtime)
+            return
+
+        run_data = extract_run_data(task_dir)
+        if run_data is None:
+            logger.warning("Could not extract run data for task %s", task_id)
+            return
+
+        try:
+            log_task_to_mlflow(run_data, self.config)
+            self._state.mark_processed(task_id, mtime)
+            self._state.save()
+            logger.info("Processed task %s → MLflow", task_id)
+        except Exception:
+            logger.exception("Failed to log task %s to MLflow", task_id)
