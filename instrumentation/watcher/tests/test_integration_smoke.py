@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 import pytest
+import requests
 import mlflow
 
 from watcher.config import WatcherConfig
@@ -57,12 +58,20 @@ def test_smoke_end_to_end(roo_storage: Path):
     """
     tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "http://localhost:5002")
 
-    # Verify MLflow is reachable
+    # Verify MLflow is reachable: distinguish transport-level failure (skip)
+    # from an HTTP error response (fail). A server that is up but rejecting
+    # requests (e.g. 403 "Invalid Host header") must not be treated as "down".
     try:
-        mlflow.set_tracking_uri(tracking_uri)
-        mlflow.search_experiments()
-    except Exception as e:
-        pytest.skip(f"MLflow server not reachable at {tracking_uri}: {e}")
+        r = requests.get(
+            f"{tracking_uri}/api/2.0/mlflow/experiments/search", timeout=5
+        )
+    except requests.exceptions.ConnectionError:
+        pytest.skip(f"MLflow server not reachable at {tracking_uri}")
+    if r.status_code >= 400:
+        pytest.fail(
+            f"MLflow reachable at {tracking_uri} but returned {r.status_code}: "
+            f"{r.text[:200]}"
+        )
 
     config = WatcherConfig(
         tracking_uri=tracking_uri,
