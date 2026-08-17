@@ -101,3 +101,28 @@ def test_extract_run_data_missing_metadata(tmp_path: Path):
     empty_dir.mkdir(parents=True)
     result = extract_run_data(empty_dir)
     assert result is None
+
+
+def _write_metadata_only(task_dir: Path, metadata: dict) -> None:
+    task_dir.mkdir(parents=True)
+    (task_dir / "task_metadata.json").write_text(json.dumps(metadata))
+
+
+def test_extract_run_data_non_numeric_tokens_returns_none(tmp_path: Path):
+    """A string-that-doesn't-parse tokensIn must yield None, not raise."""
+    task_dir = tmp_path / "tasks" / "bad-tokens"
+    _write_metadata_only(
+        task_dir,
+        {"id": "bad-tokens", "task": "x", "tokensIn": "abc"},
+    )
+    assert extract_run_data(task_dir) is None
+
+
+def test_extract_run_data_nested_object_tokens_returns_none(tmp_path: Path):
+    """A nested-object tokensIn (float() raises TypeError) must yield None."""
+    task_dir = tmp_path / "tasks" / "nested-tokens"
+    _write_metadata_only(
+        task_dir,
+        {"id": "nested-tokens", "task": "x", "tokensIn": {"weird": 1}},
+    )
+    assert extract_run_data(task_dir) is None

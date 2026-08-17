@@ -1,7 +1,7 @@
 """Configuration for the Roo-Code MLflow watcher."""
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 

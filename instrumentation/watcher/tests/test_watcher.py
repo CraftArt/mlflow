@@ -1,7 +1,7 @@
 import json
 import time
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from watcher.config import WatcherConfig
 from watcher.watcher import TaskWatcher
@@ -123,3 +123,34 @@ def test_process_task_dir_does_not_propagate_exceptions(mock_extract, mock_log, 
     watcher.process_task_dir(task_dir)
 
     mock_log.assert_not_called()
+
+
+@patch("watcher.watcher.Observer")
+@patch("watcher.watcher.log_task_to_mlflow")
+def test_stop_joins_flush_thread_and_force_flushes_young_task(
+    mock_log, mock_observer_cls, tmp_path: Path
+):
+    """stop() must join the flush thread and force-flush a pending task that is
+    younger than the debounce window (I2 + I3).
+    """
+    config = _make_config(tmp_path)  # debounce_seconds=0.1
+    watcher = TaskWatcher(config)
+    watcher.start()
+
+    task_dir = tmp_path / "tasks" / "test-task"
+    _write_task_files(task_dir)
+
+    # Simulate a task that completed 0.01s ago — younger than the 0.1s debounce,
+    # so a non-forced flush would drop it.
+    watcher._handler._pending["test-task"] = time.time() - 0.01
+
+    flush_thread = watcher._flush_thread
+    assert flush_thread is not None
+    assert flush_thread.is_alive()
+
+    watcher.stop()
+
+    # The flush thread must have been joined (no longer running).
+    assert not flush_thread.is_alive()
+    # The young pending task must have been force-flushed on stop.
+    mock_log.assert_called_once()

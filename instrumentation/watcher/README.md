@@ -48,3 +48,4 @@ python -m pytest tests/ -v
 - One run per task (not per LLM request within a task)
 - Parses Roo-Code's internal JSON schema — may break on version upgrades
 - Does NOT capture the system prompt (it's not persisted to disk by Roo-Code)
+- Idempotency is mtime-based: a `touch` on a task file (mtime change without content change) triggers a re-log

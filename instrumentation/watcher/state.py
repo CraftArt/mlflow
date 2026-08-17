@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -23,10 +24,16 @@ class WatcherState:
         self._data[task_id] = mtime
 
     def save(self) -> None:
-        """Persist state to disk."""
+        """Persist state to disk atomically.
+
+        Writes to a temp file first, then os.replace()s it into place so a
+        crash mid-write can never leave a truncated state file behind.
+        """
         self._state_file.parent.mkdir(parents=True, exist_ok=True)
-        with open(self._state_file, "w", encoding="utf-8") as f:
+        tmp = self._state_file.with_suffix(".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self._data, f)
+        os.replace(tmp, self._state_file)
 
     def load(self) -> None:
         """Load state from disk. Silently starts fresh on corruption."""

@@ -49,14 +49,19 @@ class _TaskDirHandler(FileSystemEventHandler):
         with self._lock:
             self._pending[task_id] = time.time()
 
-    def flush(self):
-        """Process all pending task dirs that have been quiet for debounce_seconds."""
+    def flush(self, force: bool = False):
+        """Process pending task dirs.
+
+        By default only processes tasks that have been quiet for
+        debounce_seconds. With force=True the debounce age is ignored, so
+        shutdown can flush tasks that completed moments ago.
+        """
         now = time.time()
         with self._lock:
             ready = {
                 tid: ts
                 for tid, ts in self._pending.items()
-                if now - ts >= self._watcher.config.debounce_seconds
+                if force or now - ts >= self._watcher.config.debounce_seconds
             }
             for tid in ready:
                 del self._pending[tid]
@@ -77,6 +82,7 @@ class TaskWatcher:
         self._observer: Observer | None = None
         self._handler: _TaskDirHandler | None = None
         self._flush_thread: threading.Thread | None = None
+        self._stop_event = threading.Event()
 
     def start(self) -> None:
         """Start watching the tasks directory."""
@@ -98,14 +104,19 @@ class TaskWatcher:
         if self._observer:
             self._observer.stop()
             self._observer.join()
+        # Stop the flush thread BEFORE flushing so it cannot race with
+        # handler.flush() on the non-thread-safe WatcherState.
+        self._stop_event.set()
+        if self._flush_thread:
+            self._flush_thread.join()
+            self._flush_thread = None
         if self._handler:
-            self._handler.flush()
+            self._handler.flush(force=True)
         logger.info("Watcher stopped")
 
     def _flush_loop(self) -> None:
-        """Periodically flush pending events."""
-        while True:
-            time.sleep(1.0)
+        """Periodically flush pending events until stop() is called."""
+        while not self._stop_event.wait(1.0):
             if self._handler:
                 self._handler.flush()
 

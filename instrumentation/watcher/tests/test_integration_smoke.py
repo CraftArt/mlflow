@@ -65,7 +65,9 @@ def test_smoke_end_to_end(roo_storage: Path):
         r = requests.get(
             f"{tracking_uri}/api/2.0/mlflow/experiments/search", timeout=5
         )
-    except requests.exceptions.ConnectionError:
+    except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
+        # Timeout covers ConnectTimeout and ReadTimeout (a server that accepts
+        # the connection but stalls must skip, not fail).
         pytest.skip(f"MLflow server not reachable at {tracking_uri}")
     if r.status_code >= 400:
         pytest.fail(

@@ -69,13 +69,21 @@ def extract_run_data(task_dir: Path) -> dict | None:
         "status": metadata.get("status", "unknown"),
     }
 
-    metrics: dict[str, float] = {
-        "tokens_in": float(metadata.get("tokensIn", 0)),
-        "tokens_out": float(metadata.get("tokensOut", 0)),
-        "cache_writes": float(metadata.get("cacheWrites", 0)),
-        "cache_reads": float(metadata.get("cacheReads", 0)),
-        "total_cost": float(metadata.get("totalCost", 0)),
-    }
+    try:
+        metrics: dict[str, float] = {
+            "tokens_in": float(metadata.get("tokensIn", 0)),
+            "tokens_out": float(metadata.get("tokensOut", 0)),
+            "cache_writes": float(metadata.get("cacheWrites", 0)),
+            "cache_reads": float(metadata.get("cacheReads", 0)),
+            "total_cost": float(metadata.get("totalCost", 0)),
+        }
+    except (ValueError, TypeError) as e:
+        logger.warning(
+            "Non-numeric metric value in task %s metadata (%s); skipping task",
+            task_id,
+            e,
+        )
+        return None
 
     # Count API messages and UI messages as additional metrics
     api_msgs = parse_api_messages(task_dir / API_HISTORY_FILE)
