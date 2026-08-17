@@ -43,3 +43,12 @@ def test_corrupt_state_file(tmp_path: Path):
     state.load()
     # Should not crash; should start fresh
     assert state.is_processed("task-1", 1000.0) is False
+
+
+def test_valid_json_wrong_shape_state_file(tmp_path: Path):
+    state_file = tmp_path / "state.json"
+    state_file.write_text("[1, 2, 3]")
+    state = WatcherState(state_file)
+    state.load()
+    # Valid JSON but not a dict: should recover to a fresh empty state
+    assert state.is_processed("task-1", 1000.0) is False

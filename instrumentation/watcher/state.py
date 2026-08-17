@@ -35,6 +35,8 @@ class WatcherState:
         try:
             with open(self._state_file, "r", encoding="utf-8") as f:
                 self._data = json.load(f)
-        except (json.JSONDecodeError, OSError) as e:
+            if not isinstance(self._data, dict):
+                raise ValueError("state file is not a JSON object")
+        except (json.JSONDecodeError, OSError, ValueError) as e:
             logger.warning("Corrupt state file %s: %s. Starting fresh.", self._state_file, e)
             self._data = {}
