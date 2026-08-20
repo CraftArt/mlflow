@@ -126,3 +126,53 @@ def test_extract_run_data_nested_object_tokens_returns_none(tmp_path: Path):
         {"id": "nested-tokens", "task": "x", "tokensIn": {"weird": 1}},
     )
     assert extract_run_data(task_dir) is None
+
+
+def test_parse_api_req_usage_extracts_per_turn_numbers():
+    from watcher.parsers import parse_api_req_usage
+    msgs = [
+        {"ts": 1000, "type": "say", "say": "api_req_started",
+         "text": '{"tokensIn": 100, "tokensOut": 50, "cost": 0.005, "apiProtocol": "anthropic"}'},
+        {"ts": 2000, "type": "say", "say": "completion_result", "text": "done"},
+        {"ts": 3000, "type": "say", "say": "api_req_started",
+         "text": '{"tokensIn": 200, "tokensOut": 80, "cost": 0.01}'},
+    ]
+    usage = parse_api_req_usage(msgs)
+    assert len(usage) == 2
+    assert usage[0] == {"tokens_in": 100.0, "tokens_out": 50.0, "cost": 0.005, "ts": 1000}
+    assert usage[1] == {"tokens_in": 200.0, "tokens_out": 80.0, "cost": 0.01, "ts": 3000}
+
+
+def test_parse_api_req_usage_skips_bad_json():
+    from watcher.parsers import parse_api_req_usage
+    msgs = [
+        {"ts": 1000, "type": "say", "say": "api_req_started", "text": "not json"},
+        {"ts": 2000, "type": "say", "say": "api_req_started",
+         "text": '{"tokensIn": 10, "tokensOut": 5, "cost": 0.001}'},
+    ]
+    usage = parse_api_req_usage(msgs)
+    assert len(usage) == 1
+    assert usage[0]["tokens_in"] == 10.0
+
+
+def test_parse_api_req_usage_empty():
+    from watcher.parsers import parse_api_req_usage
+    assert parse_api_req_usage([]) == []
+
+
+def test_parse_condense_events():
+    from watcher.parsers import parse_condense_events
+    msgs = [
+        {"ts": 1000, "type": "say", "say": "condense_context",
+         "contextCondense": {"newContextTokens": 5000, "cost": 0.05}},
+        {"ts": 2000, "type": "say", "say": "api_req_started", "text": "{}"},
+    ]
+    events = parse_condense_events(msgs)
+    assert events == [{"cost": 0.05, "new_context_tokens": 5000, "ts": 1000}]
+
+
+def test_parse_condense_events_missing_field_defaults():
+    from watcher.parsers import parse_condense_events
+    msgs = [{"ts": 1000, "type": "say", "say": "condense_context"}]
+    events = parse_condense_events(msgs)
+    assert events == [{"cost": 0.0, "new_context_tokens": 0, "ts": 1000}]

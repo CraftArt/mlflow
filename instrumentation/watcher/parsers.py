@@ -106,3 +106,51 @@ def extract_run_data(task_dir: Path) -> dict | None:
         "artifacts": artifacts,
         "task_dir": task_dir,
     }
+
+
+def parse_api_req_usage(ui_messages: list[dict]) -> list[dict]:
+    """Extract per-turn token/cost from api_req_started say messages.
+
+    Each api_req_started message's `text` field is JSON with real
+    tokensIn/tokensOut/cost (see Roo-Code consolidateTokenUsage.ts).
+    Returns one entry per such message, in file order. Unparseable text
+    is skipped.
+    """
+    out: list[dict] = []
+    for msg in ui_messages:
+        if msg.get("type") != "say" or msg.get("say") != "api_req_started":
+            continue
+        text = msg.get("text")
+        if not isinstance(text, str):
+            continue
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(parsed, dict):
+            continue
+        out.append({
+            "tokens_in": float(parsed.get("tokensIn", 0) or 0),
+            "tokens_out": float(parsed.get("tokensOut", 0) or 0),
+            "cost": float(parsed.get("cost", 0) or 0),
+            "ts": int(msg.get("ts", 0) or 0),
+        })
+    return out
+
+
+def parse_condense_events(ui_messages: list[dict]) -> list[dict]:
+    """Extract context-condensation events with their real cost.
+
+    condense_context say messages carry contextCondense: {newContextTokens, cost}.
+    """
+    out: list[dict] = []
+    for msg in ui_messages:
+        if msg.get("type") != "say" or msg.get("say") != "condense_context":
+            continue
+        cc = msg.get("contextCondense") or {}
+        out.append({
+            "cost": float(cc.get("cost", 0) or 0),
+            "new_context_tokens": int(cc.get("newContextTokens", 0) or 0),
+            "ts": int(msg.get("ts", 0) or 0),
+        })
+    return out
