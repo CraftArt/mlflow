@@ -63,7 +63,8 @@ def test_smoke_end_to_end(roo_storage: Path):
     # requests (e.g. 403 "Invalid Host header") must not be treated as "down".
     try:
         r = requests.get(
-            f"{tracking_uri}/api/2.0/mlflow/experiments/search", timeout=5
+            f"{tracking_uri}/api/2.0/mlflow/experiments/search?max_results=1",
+            timeout=5,
         )
     except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
         # Timeout covers ConnectTimeout and ReadTimeout (a server that accepts
