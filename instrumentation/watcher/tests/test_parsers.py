@@ -176,3 +176,30 @@ def test_parse_condense_events_missing_field_defaults():
     msgs = [{"ts": 1000, "type": "say", "say": "condense_context"}]
     events = parse_condense_events(msgs)
     assert events == [{"cost": 0.0, "new_context_tokens": 0, "ts": 1000}]
+
+
+def test_parse_api_req_usage_skips_non_numeric_tokens():
+    """A non-numeric tokensIn must skip only that message, not abort the list."""
+    from watcher.parsers import parse_api_req_usage
+    msgs = [
+        {"ts": 1000, "type": "say", "say": "api_req_started",
+         "text": '{"tokensIn": "abc", "tokensOut": 5, "cost": 0.001}'},
+        {"ts": 2000, "type": "say", "say": "api_req_started",
+         "text": '{"tokensIn": 10, "tokensOut": 5, "cost": 0.001}'},
+    ]
+    usage = parse_api_req_usage(msgs)
+    assert len(usage) == 1
+    assert usage[0] == {"tokens_in": 10.0, "tokens_out": 5.0, "cost": 0.001, "ts": 2000}
+
+
+def test_parse_condense_events_non_dict_context_condense():
+    """A string contextCondense must be skipped, not raise AttributeError."""
+    from watcher.parsers import parse_condense_events
+    msgs = [
+        {"ts": 1000, "type": "say", "say": "condense_context",
+         "contextCondense": "not a dict"},
+        {"ts": 2000, "type": "say", "say": "condense_context",
+         "contextCondense": {"newContextTokens": 100, "cost": 0.01}},
+    ]
+    events = parse_condense_events(msgs)
+    assert events == [{"cost": 0.01, "new_context_tokens": 100, "ts": 2000}]

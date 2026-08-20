@@ -117,24 +117,32 @@ def parse_api_req_usage(ui_messages: list[dict]) -> list[dict]:
     is skipped.
     """
     out: list[dict] = []
-    for msg in ui_messages:
-        if msg.get("type") != "say" or msg.get("say") != "api_req_started":
-            continue
-        text = msg.get("text")
-        if not isinstance(text, str):
-            continue
+    for idx, msg in enumerate(ui_messages):
         try:
-            parsed = json.loads(text)
-        except json.JSONDecodeError:
+            if msg.get("type") != "say" or msg.get("say") != "api_req_started":
+                continue
+            text = msg.get("text")
+            if not isinstance(text, str):
+                continue
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(parsed, dict):
+                continue
+            out.append({
+                "tokens_in": float(parsed.get("tokensIn", 0) or 0),
+                "tokens_out": float(parsed.get("tokensOut", 0) or 0),
+                "cost": float(parsed.get("cost", 0) or 0),
+                "ts": int(msg.get("ts", 0) or 0),
+            })
+        except (ValueError, TypeError, AttributeError) as e:
+            logger.warning(
+                "Skipping malformed api_req_started message at index %d: %s",
+                idx,
+                e,
+            )
             continue
-        if not isinstance(parsed, dict):
-            continue
-        out.append({
-            "tokens_in": float(parsed.get("tokensIn", 0) or 0),
-            "tokens_out": float(parsed.get("tokensOut", 0) or 0),
-            "cost": float(parsed.get("cost", 0) or 0),
-            "ts": int(msg.get("ts", 0) or 0),
-        })
     return out
 
 
@@ -144,13 +152,27 @@ def parse_condense_events(ui_messages: list[dict]) -> list[dict]:
     condense_context say messages carry contextCondense: {newContextTokens, cost}.
     """
     out: list[dict] = []
-    for msg in ui_messages:
-        if msg.get("type") != "say" or msg.get("say") != "condense_context":
+    for idx, msg in enumerate(ui_messages):
+        try:
+            if msg.get("type") != "say" or msg.get("say") != "condense_context":
+                continue
+            cc = msg.get("contextCondense")
+            if cc is None:
+                cc = {}
+            elif not isinstance(cc, dict):
+                raise TypeError(
+                    f"contextCondense is {type(cc).__name__}, expected dict"
+                )
+            out.append({
+                "cost": float(cc.get("cost", 0) or 0),
+                "new_context_tokens": int(cc.get("newContextTokens", 0) or 0),
+                "ts": int(msg.get("ts", 0) or 0),
+            })
+        except (ValueError, TypeError, AttributeError) as e:
+            logger.warning(
+                "Skipping malformed condense_context message at index %d: %s",
+                idx,
+                e,
+            )
             continue
-        cc = msg.get("contextCondense") or {}
-        out.append({
-            "cost": float(cc.get("cost", 0) or 0),
-            "new_context_tokens": int(cc.get("newContextTokens", 0) or 0),
-            "ts": int(msg.get("ts", 0) or 0),
-        })
     return out
