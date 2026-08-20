@@ -82,6 +82,9 @@ def test_smoke_end_to_end(roo_storage: Path):
         global_storage_path=roo_storage,
         state_file=roo_storage / "state.json",
         debounce_seconds=0.1,
+        initial_scan_hours=0.1,
+        trace_enabled=True,
+        trace_max_messages=500,
     )
 
     watcher = TaskWatcher(config)

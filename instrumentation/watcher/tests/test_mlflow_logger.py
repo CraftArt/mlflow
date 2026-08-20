@@ -12,6 +12,9 @@ def _make_config(tmp_path: Path) -> WatcherConfig:
         global_storage_path=tmp_path,
         state_file=tmp_path / "state.json",
         debounce_seconds=1.0,
+        initial_scan_hours=0.0,
+        trace_enabled=False,
+        trace_max_messages=500,
     )
 
 
