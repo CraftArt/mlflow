@@ -43,10 +43,18 @@ def roo_storage(tmp_path: Path) -> Path:
     }
     (tasks_dir / "task_metadata.json").write_text(json.dumps(metadata))
     (tasks_dir / "api_conversation_history.json").write_text(
-        json.dumps([{"role": "user", "content": "hello"}])
+        json.dumps([
+            {"role": "user", "content": "hello", "ts": 1000},
+            {"role": "assistant", "ts": 2000, "content": [
+                {"type": "text", "text": "hi there"},
+            ]},
+        ])
     )
     (tasks_dir / "ui_messages.json").write_text(
-        json.dumps([{"ts": 1, "type": "say", "say": "completion_result", "text": "hi"}])
+        json.dumps([
+            {"ts": 1000, "type": "say", "say": "api_req_started",
+             "text": '{"tokensIn": 100, "tokensOut": 50, "cost": 0.005}'},
+        ])
     )
     return tmp_path
 
@@ -105,3 +113,28 @@ def test_smoke_end_to_end(roo_storage: Path):
     watcher.process_task_dir(task_dir)
     runs_after = mlflow.search_runs(experiment_names=["roocode-smoke-test"])
     assert len(runs_after) == len(runs), "Duplicate run created on reprocess"
+
+    # Verify a trace snapshot was emitted and linked to the run.
+    # MLflow exports traces asynchronously (AsyncTraceExportQueue), so the
+    # trace may not have reached the server by the time we query. Poll for it
+    # with a bounded timeout instead of asserting on the first response.
+    exp = mlflow.get_experiment_by_name("roocode-smoke-test")
+    traces = []
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        traces = mlflow.search_traces(
+            experiment_ids=[exp.experiment_id],
+            run_id=run["run_id"],
+            return_type="list",
+        )
+        if traces:
+            break
+        time.sleep(1)
+    assert len(traces) >= 1, "No trace found for the run within 30s"
+    trace = traces[0]
+    span_names = [s.name for s in trace.data.spans]
+    assert "roocode-task-smoke-test-task" in span_names
+    assert "turn-1" in span_names
+    md = trace.info.request_metadata or {}
+    assert md.get("mlflow.trace.session") == "smoke-test-task"
+    assert md.get("mlflow.sourceRun") == run["run_id"]
