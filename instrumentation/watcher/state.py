@@ -9,19 +9,72 @@ logger = logging.getLogger(__name__)
 
 
 class WatcherState:
-    """Tracks which tasks have been processed and at what mtime."""
+    """Tracks which tasks have been processed and at what mtime.
+
+    State shape (per task id):
+        {"mtime": float, "run_id": str, "snapshot": [api_n, last_api_ts,
+         ui_n, last_ui_ts], "last_trace_id": str}
+    Legacy files (task_id -> float mtime) load fine and behave as
+    mtime-only entries.
+    """
 
     def __init__(self, state_file: Path):
         self._state_file = state_file
-        self._data: dict[str, float] = {}
+        self._data: dict = {}
 
+    # --- internal: normalize an entry to a dict ---
+    def _entry(self, task_id: str) -> dict:
+        e = self._data.get(task_id)
+        if isinstance(e, dict):
+            return e
+        return {}
+
+    def _mtime(self, task_id: str) -> float | None:
+        e = self._data.get(task_id)
+        if isinstance(e, (int, float)):  # legacy
+            return float(e)
+        if isinstance(e, dict):
+            return e.get("mtime")
+        return None
+
+    # --- summary-run idempotency (existing behavior) ---
     def is_processed(self, task_id: str, mtime: float) -> bool:
-        """Return True if this task was already processed at this mtime."""
-        return self._data.get(task_id) == mtime
+        return self._mtime(task_id) == mtime
 
     def mark_processed(self, task_id: str, mtime: float) -> None:
-        """Record that a task has been processed at the given mtime."""
-        self._data[task_id] = mtime
+        e = self._entry(task_id)
+        e["mtime"] = mtime
+        self._data[task_id] = e
+
+    # --- run association ---
+    def get_run_id(self, task_id: str) -> str | None:
+        return self._entry(task_id).get("run_id")
+
+    def set_run_id(self, task_id: str, run_id: str) -> None:
+        e = self._entry(task_id)
+        e["run_id"] = run_id
+        self._data[task_id] = e
+
+    # --- trace snapshot diff key ---
+    def snapshot_key(self, task_id: str) -> tuple | None:
+        raw = self._entry(task_id).get("snapshot")
+        if isinstance(raw, list) and len(raw) == 4:
+            return tuple(raw)
+        return None
+
+    def set_snapshot_key(self, task_id: str, key: tuple) -> None:
+        e = self._entry(task_id)
+        e["snapshot"] = list(key)
+        self._data[task_id] = e
+
+    # --- last trace id (audit) ---
+    def last_trace_id(self, task_id: str) -> str | None:
+        return self._entry(task_id).get("last_trace_id")
+
+    def set_last_trace_id(self, task_id: str, trace_id: str) -> None:
+        e = self._entry(task_id)
+        e["last_trace_id"] = trace_id
+        self._data[task_id] = e
 
     def save(self) -> None:
         """Persist state to disk atomically.

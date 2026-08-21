@@ -75,3 +75,47 @@ def test_save_is_atomic_and_leaves_no_temp_file(tmp_path: Path):
     state2 = WatcherState(state_file)
     state2.load()
     assert state2.is_processed("task-1", 1000.0) is True
+
+
+def test_run_id_roundtrip(tmp_path):
+    from watcher.state import WatcherState
+    s = WatcherState(tmp_path / "state.json")
+    assert s.get_run_id("t1") is None
+    s.set_run_id("t1", "run-abc")
+    assert s.get_run_id("t1") == "run-abc"
+    s.save()
+    s2 = WatcherState(tmp_path / "state.json")
+    s2.load()
+    assert s2.get_run_id("t1") == "run-abc"
+
+
+def test_snapshot_key_roundtrip(tmp_path):
+    from watcher.state import WatcherState
+    s = WatcherState(tmp_path / "state.json")
+    assert s.snapshot_key("t1") is None
+    s.set_snapshot_key("t1", (4, 4000, 9, 5000))
+    assert s.snapshot_key("t1") == (4, 4000, 9, 5000)
+    s.save()
+    s2 = WatcherState(tmp_path / "state.json")
+    s2.load()
+    assert s2.snapshot_key("t1") == (4, 4000, 9, 5000)
+
+
+def test_last_trace_id_roundtrip(tmp_path):
+    from watcher.state import WatcherState
+    s = WatcherState(tmp_path / "state.json")
+    s.set_last_trace_id("t1", "tr-1")
+    s.set_last_trace_id("t1", "tr-2")
+    assert s.last_trace_id("t1") == "tr-2"
+
+
+def test_legacy_state_file_still_loads(tmp_path):
+    import json
+    state_file = tmp_path / "state.json"
+    state_file.write_text(json.dumps({"old-task": 1712345678.5}))
+    from watcher.state import WatcherState
+    s = WatcherState(state_file)
+    s.load()
+    assert s.is_processed("old-task", 1712345678.5) is True
+    assert s.get_run_id("old-task") is None
+    assert s.snapshot_key("old-task") is None
