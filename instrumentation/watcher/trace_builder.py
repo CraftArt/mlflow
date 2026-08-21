@@ -28,6 +28,14 @@ def _ts_ns(ts_ms) -> int:
         return 0
 
 
+def _ts_ms_safe(ts_ms) -> int:
+    """Guarded ms conversion: malformed/missing -> 0 (mirrors _ts_ns)."""
+    try:
+        return int(float(ts_ms))
+    except (TypeError, ValueError):
+        return 0
+
+
 def _span(name, span_type, parent=None, inputs=None, outputs=None,
           attributes=None, metadata=None, start_ns=0, end_ns=0) -> dict:
     return {
@@ -66,7 +74,10 @@ def build_span_tree(task_dir: Path) -> dict | None:
 
     # --- root span ---
     first_ts = _ts_ns(api_msgs[0].get("ts")) if api_msgs else 0
-    last_ts = _ts_ns(api_msgs[-1].get("ts")) if api_msgs else 0
+    # Root end = max valid ts across ALL api messages (a malformed/missing ts
+    # on the last message must not collapse the root's end).
+    valid_ts = [t for t in (_ts_ns(m.get("ts")) for m in api_msgs) if t > 0]
+    last_ts = max(valid_ts) if valid_ts else 0
     first_user = _first_user_text(api_msgs)
     last_assistant = _last_assistant_text(api_msgs)
     root = _span(
@@ -125,7 +136,7 @@ def build_span_tree(task_dir: Path) -> dict | None:
             ]
 
         attributes = {"mlflow.llm.model": model}
-        turn_ts = int(msg.get("ts", 0) or 0)
+        turn_ts = _ts_ms_safe(msg.get("ts", 0))
         matched_idx = None
         for j in sorted(unused_usage):
             if usages[j]["ts"] <= turn_ts + USAGE_TOLERANCE_MS:
@@ -206,8 +217,8 @@ def build_span_tree(task_dir: Path) -> dict | None:
         )
         spans.append(ui_span)
 
-    last_api_ts = int(api_msgs[-1].get("ts", 0) or 0) if api_msgs else 0
-    last_ui_ts = int(ui_msgs[-1].get("ts", 0) or 0) if ui_msgs else 0
+    last_api_ts = _ts_ms_safe(api_msgs[-1].get("ts", 0)) if api_msgs else 0
+    last_ui_ts = _ts_ms_safe(ui_msgs[-1].get("ts", 0)) if ui_msgs else 0
 
     return {
         "task_id": task_id,

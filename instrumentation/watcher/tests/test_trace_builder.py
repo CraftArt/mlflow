@@ -166,3 +166,59 @@ def test_build_span_tree_middle_missing_usage_not_misattributed(tmp_path):
     assert llm_spans[2]["attributes"]["mlflow.llm.cost"] == 0.002
     # Warning recorded for the missing usage
     assert any("usage" in w.lower() for w in tree["warnings"])
+
+
+def test_build_span_tree_malformed_last_ts_no_crash(tmp_path):
+    """A non-numeric ts on the last api message must not raise; last_api_ts -> 0."""
+    api = [
+        {"role": "user", "content": "hi", "ts": 1000},
+        {"role": "assistant", "ts": 2000, "content": [{"type": "text", "text": "a"}]},
+        {"role": "user", "ts": "garbage", "content": "done"},
+    ]
+    tree = build_span_tree(_write_task(tmp_path / "t8", api, []))
+    assert tree is not None
+    assert tree["last_api_ts"] == 0
+
+
+def test_build_span_tree_root_end_from_max_valid_ts(tmp_path):
+    """Root end must come from the max valid ts across ALL api messages, not just
+    the last one (which may be malformed/missing)."""
+    api = [
+        {"role": "user", "content": "hi", "ts": 1000},
+        {"role": "assistant", "ts": 5000, "content": [{"type": "text", "text": "a"}]},
+        {"role": "user", "content": "done"},  # no ts at all
+    ]
+    tree = build_span_tree(_write_task(tmp_path / "t9", api, []))
+    assert tree is not None
+    assert tree["root"]["end_time_ns"] == 5000 * 1_000_000
+
+
+def test_build_span_tree_ui_say_ask_spans(tmp_path):
+    """say/ask CHAIN spans are emitted for human-in-the-loop labels;
+    api_req_started / condense_context labels do NOT produce spans."""
+    api = [
+        {"role": "user", "content": "hi", "ts": 1000},
+        {"role": "assistant", "ts": 2000, "content": [{"type": "text", "text": "a"}]},
+    ]
+    ui = [
+        {"ts": 1200, "type": "say", "say": "user_feedback", "text": "looks good"},
+        {"ts": 1400, "type": "ask", "ask": "confirm_action", "text": "proceed?"},
+        {"ts": 1000, "type": "say", "say": "api_req_started",
+         "text": '{"tokensIn": 1, "tokensOut": 1, "cost": 0.001}'},
+        {"ts": 1500, "type": "say", "say": "condense_context",
+         "contextCondense": {"newContextTokens": 100, "cost": 0.01}},
+    ]
+    tree = build_span_tree(_write_task(tmp_path / "t10", api, ui))
+    assert tree is not None
+    by_name = {s["name"]: s for s in tree["spans"]}
+    say = by_name["say:user_feedback"]
+    ask = by_name["ask:confirm_action"]
+    assert say["span_type"] == "CHAIN"
+    assert ask["span_type"] == "CHAIN"
+    assert say["parent"] is tree["root"]
+    assert ask["parent"] is tree["root"]
+    assert say["inputs"] == {"text": "looks good"}
+    assert ask["inputs"] == {"text": "proceed?"}
+    # api_req_started / condense_context labels must not produce say:/ask: spans
+    assert "say:api_req_started" not in by_name
+    assert "say:condense_context" not in by_name
