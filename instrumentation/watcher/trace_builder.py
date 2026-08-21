@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 NS_PER_MS = 1_000_000
 EPSILON_NS = 1_000_000  # 1ms minimum span duration
+USAGE_TOLERANCE_MS = 1000  # 1s window for matching usage to its turn
 
 
 def _ts_ns(ts_ms) -> int:
@@ -89,6 +90,7 @@ def build_span_tree(task_dir: Path) -> dict | None:
 
     # --- LLM + TOOL spans, one LLM per assistant message ---
     assistant_msgs = [m for m in api_msgs if m.get("role") == "assistant"]
+    unused_usage = set(range(len(usages)))
     for i, msg in enumerate(assistant_msgs):
         start_ns = _ts_ns(msg.get("ts"))
         next_ts = _ts_ns(assistant_msgs[i + 1].get("ts")) if i + 1 < len(assistant_msgs) else 0
@@ -123,8 +125,15 @@ def build_span_tree(task_dir: Path) -> dict | None:
             ]
 
         attributes = {"mlflow.llm.model": model}
-        if i < len(usages):
-            u = usages[i]
+        turn_ts = int(msg.get("ts", 0) or 0)
+        matched_idx = None
+        for j in sorted(unused_usage):
+            if usages[j]["ts"] <= turn_ts + USAGE_TOLERANCE_MS:
+                matched_idx = j
+                break
+        if matched_idx is not None:
+            unused_usage.discard(matched_idx)
+            u = usages[matched_idx]
             attributes["mlflow.chat.tokenUsage"] = {
                 "input_tokens": int(u["tokens_in"]),
                 "output_tokens": int(u["tokens_out"]),

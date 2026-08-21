@@ -128,3 +128,41 @@ def test_build_span_tree_no_api_history_returns_none(tmp_path):
     task_dir.mkdir(parents=True)
     (task_dir / "task_metadata.json").write_text(json.dumps({"id": "t6"}))
     assert build_span_tree(task_dir) is None
+
+
+def test_build_span_tree_middle_missing_usage_not_misattributed(tmp_path):
+    """When a middle api_req_started is missing, usage must not shift to the wrong turn.
+
+    Turn 2 (ts=4000) has no usage entry; the usage at ts=5500 belongs to
+    turn 3 (ts=6000), not turn 2. Index-based zipping would misattribute
+    the ts=5500 usage to turn 2.
+    """
+    api = [
+        {"role": "user", "content": "hi", "ts": 1000},
+        {"role": "assistant", "ts": 2000, "content": [{"type": "text", "text": "a"}]},
+        {"role": "assistant", "ts": 4000, "content": [{"type": "text", "text": "b"}]},
+        {"role": "assistant", "ts": 6000, "content": [{"type": "text", "text": "c"}]},
+    ]
+    # Only 2 usage entries: for turn 1 (ts~1500) and turn 3 (ts~5500).
+    # Turn 2 (ts=4000) has no usage.
+    ui = [
+        {"ts": 1500, "type": "say", "say": "api_req_started",
+         "text": '{"tokensIn": 10, "tokensOut": 5, "cost": 0.001}'},
+        {"ts": 5500, "type": "say", "say": "api_req_started",
+         "text": '{"tokensIn": 20, "tokensOut": 10, "cost": 0.002}'},
+    ]
+    tree = build_span_tree(_write_task(tmp_path / "t7", api, ui))
+    llm_spans = [s for s in tree["spans"] if s["span_type"] == "LLM"]
+    assert len(llm_spans) == 3
+    # Turn 1 gets the first usage
+    assert llm_spans[0]["attributes"]["mlflow.chat.tokenUsage"] == {
+        "input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
+    assert llm_spans[0]["attributes"]["mlflow.llm.cost"] == 0.001
+    # Turn 2 gets NO usage (middle missing)
+    assert "mlflow.chat.tokenUsage" not in (llm_spans[1]["attributes"] or {})
+    # Turn 3 gets the second usage
+    assert llm_spans[2]["attributes"]["mlflow.chat.tokenUsage"] == {
+        "input_tokens": 20, "output_tokens": 10, "total_tokens": 30}
+    assert llm_spans[2]["attributes"]["mlflow.llm.cost"] == 0.002
+    # Warning recorded for the missing usage
+    assert any("usage" in w.lower() for w in tree["warnings"])
