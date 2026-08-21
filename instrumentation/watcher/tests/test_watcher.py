@@ -157,3 +157,178 @@ def test_stop_joins_flush_thread_and_force_flushes_young_task(
     assert not flush_thread.is_alive()
     # The young pending task must have been force-flushed on stop.
     mock_log.assert_called_once()
+
+
+def _write_task_with_conversation(task_dir: Path, task_id: str = "conv-task",
+                                  n_assistant: int = 2):
+    task_dir.mkdir(parents=True, exist_ok=True)
+    metadata = {
+        "id": task_id, "task": "conv", "tokensIn": 100, "tokensOut": 50,
+        "totalCost": 0.01, "workspace": "/tmp", "mode": "code",
+        "status": "completed", "ts": 1700000000000, "number": 1,
+    }
+    (task_dir / "task_metadata.json").write_text(json.dumps(metadata))
+    api = [{"role": "user", "content": "hi", "ts": 1000}]
+    for i in range(n_assistant):
+        api.append({"role": "assistant", "ts": 2000 + i,
+                    "content": [{"type": "text", "text": f"reply {i}"}]})
+    (task_dir / "api_conversation_history.json").write_text(json.dumps(api))
+    ui = [{"ts": 1000, "type": "say", "say": "api_req_started",
+           "text": '{"tokensIn": 10, "tokensOut": 5, "cost": 0.001}'}]
+    (task_dir / "ui_messages.json").write_text(json.dumps(ui))
+
+
+@patch("watcher.watcher.log_trace_snapshot")
+@patch("watcher.watcher.log_task_to_mlflow")
+def test_process_task_dir_emits_trace_snapshot(mock_log, mock_trace, tmp_path):
+    mock_log.return_value = "run-123"
+    mock_trace.return_value = "trace-abc"
+    config = _make_config(tmp_path)
+    config.trace_enabled = True
+    watcher = TaskWatcher(config)
+    task_dir = tmp_path / "tasks" / "conv-task"
+    _write_task_with_conversation(task_dir)
+
+    watcher.process_task_dir(task_dir)
+
+    mock_log.assert_called_once()
+    mock_trace.assert_called_once()
+    tree_arg = mock_trace.call_args[0][0]
+    assert tree_arg["task_id"] == "conv-task"
+    assert tree_arg["api_msg_count"] == 3
+    # state now has a snapshot key
+    assert watcher._state.snapshot_key("conv-task") is not None
+
+
+@patch("watcher.watcher.log_trace_snapshot")
+@patch("watcher.watcher.log_task_to_mlflow")
+def test_process_task_dir_no_new_trace_without_growth(mock_log, mock_trace, tmp_path):
+    mock_log.return_value = "run-123"
+    mock_trace.return_value = "trace-abc"
+    config = _make_config(tmp_path)
+    config.trace_enabled = True
+    watcher = TaskWatcher(config)
+    task_dir = tmp_path / "tasks" / "conv-task"
+    _write_task_with_conversation(task_dir)
+
+    watcher.process_task_dir(task_dir)
+    assert mock_trace.call_count == 1
+
+    # metadata mtime changes (new summary run) but conversation unchanged:
+    time.sleep(0.01)
+    meta = json.loads((task_dir / "task_metadata.json").read_text())
+    meta["status"] = "abandoned"
+    (task_dir / "task_metadata.json").write_text(json.dumps(meta))
+
+    watcher.process_task_dir(task_dir)
+    assert mock_log.call_count == 2      # new summary run
+    assert mock_trace.call_count == 1    # but NO new trace snapshot
+
+
+@patch("watcher.watcher.log_trace_snapshot")
+@patch("watcher.watcher.log_task_to_mlflow")
+def test_process_task_dir_new_trace_on_conversation_growth(mock_log, mock_trace, tmp_path):
+    mock_log.return_value = "run-123"
+    mock_trace.return_value = "trace-abc"
+    config = _make_config(tmp_path)
+    config.trace_enabled = True
+    watcher = TaskWatcher(config)
+    task_dir = tmp_path / "tasks" / "conv-task"
+    _write_task_with_conversation(task_dir, n_assistant=2)
+
+    watcher.process_task_dir(task_dir)
+    assert mock_trace.call_count == 1
+
+    # append a new assistant turn
+    api = json.loads((task_dir / "api_conversation_history.json").read_text())
+    api.append({"role": "assistant", "ts": 9999,
+                "content": [{"type": "text", "text": "more"}]})
+    (task_dir / "api_conversation_history.json").write_text(json.dumps(api))
+    time.sleep(0.01)
+    meta = json.loads((task_dir / "task_metadata.json").read_text())
+    meta["tokensIn"] = 150
+    (task_dir / "task_metadata.json").write_text(json.dumps(meta))
+
+    watcher.process_task_dir(task_dir)
+    assert mock_trace.call_count == 2
+
+
+@patch("watcher.watcher.log_trace_snapshot")
+@patch("watcher.watcher.log_task_to_mlflow")
+def test_process_task_dir_trace_disabled(mock_log, mock_trace, tmp_path):
+    mock_log.return_value = "run-123"
+    config = _make_config(tmp_path)
+    config.trace_enabled = False
+    watcher = TaskWatcher(config)
+    task_dir = tmp_path / "tasks" / "conv-task"
+    _write_task_with_conversation(task_dir)
+
+    watcher.process_task_dir(task_dir)
+    mock_log.assert_called_once()
+    mock_trace.assert_not_called()
+
+
+@patch("watcher.watcher.log_trace_snapshot")
+@patch("watcher.watcher.log_task_to_mlflow")
+def test_process_task_dir_trace_max_messages_cap(mock_log, mock_trace, tmp_path):
+    mock_log.return_value = "run-123"
+    config = _make_config(tmp_path)
+    config.trace_enabled = True
+    config.trace_max_messages = 2
+    watcher = TaskWatcher(config)
+    task_dir = tmp_path / "tasks" / "conv-task"
+    _write_task_with_conversation(task_dir, n_assistant=2)  # 3 api msgs > cap 2
+
+    watcher.process_task_dir(task_dir)
+    mock_log.assert_called_once()
+    mock_trace.assert_not_called()
+
+
+@patch("watcher.watcher.log_trace_snapshot")
+@patch("watcher.watcher.log_task_to_mlflow")
+def test_process_task_dir_trace_failure_does_not_block_summary(mock_log, mock_trace, tmp_path):
+    mock_log.return_value = "run-123"
+    config = _make_config(tmp_path)
+    config.trace_enabled = True
+    mock_trace.side_effect = RuntimeError("mlflow down")
+    watcher = TaskWatcher(config)
+    task_dir = tmp_path / "tasks" / "conv-task"
+    _write_task_with_conversation(task_dir)
+
+    watcher.process_task_dir(task_dir)  # must not raise
+
+    mock_log.assert_called_once()
+    # snapshot key NOT recorded -> next flush retries
+    assert watcher._state.snapshot_key("conv-task") is None
+
+
+@patch("watcher.watcher.log_trace_snapshot")
+@patch("watcher.watcher.log_task_to_mlflow")
+def test_initial_scan_processes_recent_tasks(mock_log, mock_trace, tmp_path):
+    mock_log.return_value = "run-123"
+    mock_trace.return_value = "trace-abc"
+    config = _make_config(tmp_path)
+    config.trace_enabled = True
+    config.initial_scan_hours = 24.0
+    watcher = TaskWatcher(config)
+    task_dir = tmp_path / "tasks" / "recent-task"
+    _write_task_with_conversation(task_dir, task_id="recent-task")
+
+    watcher.initial_scan()
+
+    mock_log.assert_called_once()
+    assert mock_log.call_args[0][0]["task_id"] == "recent-task"
+
+
+@patch("watcher.watcher.log_trace_snapshot")
+@patch("watcher.watcher.log_task_to_mlflow")
+def test_initial_scan_disabled_when_zero(mock_log, mock_trace, tmp_path):
+    config = _make_config(tmp_path)
+    config.initial_scan_hours = 0.0
+    watcher = TaskWatcher(config)
+    task_dir = tmp_path / "tasks" / "recent-task"
+    _write_task_with_conversation(task_dir, task_id="recent-task")
+
+    watcher.initial_scan()
+
+    mock_log.assert_not_called()
