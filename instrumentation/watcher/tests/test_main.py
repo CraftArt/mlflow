@@ -1,4 +1,3 @@
-import sys
 from unittest.mock import MagicMock, patch
 
 from watcher.__main__ import main
