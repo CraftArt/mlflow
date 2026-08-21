@@ -171,13 +171,14 @@ class TaskWatcher:
             mtime = metadata_path.stat().st_mtime
             task_id = task_dir.name
 
+            run_data = extract_run_data(task_dir)
+            if run_data is None:
+                logger.warning("Could not extract run data for task %s", task_id)
+                return
+
             already_processed = self._state.is_processed(task_id, mtime)
 
             if not already_processed:
-                run_data = extract_run_data(task_dir)
-                if run_data is None:
-                    logger.warning("Could not extract run data for task %s", task_id)
-                    return
                 try:
                     run_id = log_task_to_mlflow(run_data, self.config)
                     self._state.set_run_id(task_id, run_id)
@@ -188,11 +189,13 @@ class TaskWatcher:
                     logger.exception("Failed to log task %s to MLflow", task_id)
                     return
 
-            self._maybe_log_trace_snapshot(task_dir, task_id)
+            self._maybe_log_trace_snapshot(task_dir, task_id, run_data)
         except Exception:
             logger.exception("Unhandled error while processing task dir %s", task_dir)
 
-    def _maybe_log_trace_snapshot(self, task_dir: Path, task_id: str) -> None:
+    def _maybe_log_trace_snapshot(
+        self, task_dir: Path, task_id: str, run_data: dict
+    ) -> None:
         """Emit a new trace snapshot if the conversation grew since last time.
 
         Fail-soft: any error is logged and the state is left unchanged so the
@@ -221,18 +224,7 @@ class TaskWatcher:
             if run_id is None:
                 # Summary run was never logged (e.g. trace-only initial scan
                 # edge case). Create one now so the trace has a home.
-                run_data = extract_run_data(task_dir)
-                if run_data is None:
-                    return
-                import mlflow
-                mlflow.set_tracking_uri(self.config.tracking_uri)
-                mlflow.set_experiment(self.config.experiment_name)
-                with mlflow.start_run(run_name=f"roocode-{task_id}") as run:
-                    for k, v in run_data["params"].items():
-                        mlflow.log_param(k, str(v))
-                    for k, v in run_data["metrics"].items():
-                        mlflow.log_metric(k, v)
-                run_id = run.info.run_id
+                run_id = log_task_to_mlflow(run_data, self.config)
                 self._state.set_run_id(task_id, run_id)
 
             trace_id = log_trace_snapshot(tree, self.config, run_id=run_id)
