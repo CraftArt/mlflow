@@ -79,6 +79,9 @@ def test_detect_global_storage_scans_global_storage(tmp_path, monkeypatch):
     gs = tmp_path / "globalStorage"
     (gs / "rooveterinaryinc.roo-cline" / "tasks").mkdir(parents=True)
     (gs / "roo-cline.roo-cline" / "settings").mkdir(parents=True)
+    # detect_global_storage checks the env var FIRST; clear it so this test
+    # actually exercises the globalStorage scan branch.
+    monkeypatch.delenv("ROO_GLOBAL_STORAGE", raising=False)
     monkeypatch.setattr(config_mod, "CODE_USER_DIR", tmp_path / "does-not-exist")
     monkeypatch.setattr(config_mod, "GLOBAL_STORAGE_DIR", gs)
     found = config_mod.detect_global_storage()
@@ -91,6 +94,9 @@ def test_detect_global_storage_custom_setting_wins(tmp_path, monkeypatch):
     (custom / "tasks").mkdir(parents=True)
     settings = tmp_path / "settings.json"
     settings.write_text('{"roo-cline.customStoragePath": "' + str(custom) + '"}')
+    # detect_global_storage checks the env var FIRST; clear it so this test
+    # actually exercises the customStoragePath branch.
+    monkeypatch.delenv("ROO_GLOBAL_STORAGE", raising=False)
     monkeypatch.setattr(config_mod, "CODE_USER_DIR", tmp_path)
     monkeypatch.setattr(config_mod, "GLOBAL_STORAGE_DIR", tmp_path / "nope")
     found = config_mod.detect_global_storage()

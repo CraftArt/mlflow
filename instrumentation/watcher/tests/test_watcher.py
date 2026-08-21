@@ -286,6 +286,40 @@ def test_process_task_dir_trace_max_messages_cap(mock_log, mock_trace, tmp_path)
 
 @patch("watcher.watcher.log_trace_snapshot")
 @patch("watcher.watcher.log_task_to_mlflow")
+def test_process_task_dir_legacy_state_no_run_id_creates_fallback_run(
+    mock_log, mock_trace, tmp_path
+):
+    """Legacy state (mtime-only entry, no run_id): the summary path is
+    skipped (is_processed is True) but the trace gate has no run to attach
+    to, so it must create a fresh summary run via log_task_to_mlflow and
+    emit the trace under that run.
+    """
+    mock_log.return_value = "run-fallback"
+    mock_trace.return_value = "trace-xyz"
+    config = _make_config(tmp_path)
+    config.trace_enabled = True
+    task_dir = tmp_path / "tasks" / "conv-task"
+    _write_task_with_conversation(task_dir)
+
+    # Pre-seed a legacy state file: scalar mtime matching the metadata file,
+    # so is_processed() is True but get_run_id() returns None.
+    mtime = (task_dir / "task_metadata.json").stat().st_mtime
+    (tmp_path / "state.json").write_text(json.dumps({"conv-task": mtime}))
+    watcher = TaskWatcher(config)
+
+    watcher.process_task_dir(task_dir)
+
+    # Exactly one run: the fallback created by the trace gate (not the
+    # summary path, which was skipped as already-processed).
+    assert mock_log.call_count == 1
+    mock_trace.assert_called_once()
+    assert mock_trace.call_args[1]["run_id"] == "run-fallback"
+    assert watcher._state.get_run_id("conv-task") == "run-fallback"
+    assert watcher._state.snapshot_key("conv-task") is not None
+
+
+@patch("watcher.watcher.log_trace_snapshot")
+@patch("watcher.watcher.log_task_to_mlflow")
 def test_process_task_dir_trace_failure_does_not_block_summary(mock_log, mock_trace, tmp_path):
     mock_log.return_value = "run-123"
     config = _make_config(tmp_path)

@@ -119,3 +119,27 @@ def test_legacy_state_file_still_loads(tmp_path):
     assert s.is_processed("old-task", 1712345678.5) is True
     assert s.get_run_id("old-task") is None
     assert s.snapshot_key("old-task") is None
+
+
+def test_legacy_scalar_mtime_preserved_by_setters(tmp_path):
+    """Legacy state files store a scalar mtime per task. The new dict-based
+    setters (set_run_id / set_snapshot_key / set_last_trace_id) must preserve
+    that mtime, otherwise the task is re-logged as a NEW summary run on the
+    next flush after an upgrade.
+    """
+    import json
+    state_file = tmp_path / "state.json"
+    state_file.write_text(json.dumps({"old-task": 1712345678.5}))
+    from watcher.state import WatcherState
+    s = WatcherState(state_file)
+    s.load()
+    # Setters must not drop the legacy mtime.
+    s.set_run_id("old-task", "run-abc")
+    s.set_snapshot_key("old-task", (4, 4000, 9, 5000))
+    s.set_last_trace_id("old-task", "tr-1")
+    # The mtime must survive so is_processed still holds.
+    assert s.is_processed("old-task", 1712345678.5) is True
+    # And the new fields are present.
+    assert s.get_run_id("old-task") == "run-abc"
+    assert s.snapshot_key("old-task") == (4, 4000, 9, 5000)
+    assert s.last_trace_id("old-task") == "tr-1"

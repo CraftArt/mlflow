@@ -88,7 +88,9 @@ roocode-task-{task_id}            (CHAIN, root)
   the model name; outputs = text and/or `tool_calls`. Real per-turn token
   usage and cost are attached from the matching `api_req_started` UI message
   (`mlflow.chat.tokenUsage`, `mlflow.llm.cost`), matched by timestamp within
-  a 1s window.
+  a 1s window. Caveat: if a request fails and is retried within ~1s, two
+  `api_req_started` messages exist for one assistant turn and the earliest
+  (failed) attempt's usage may be attributed to the turn.
 - **TOOL spans**: one per `tool_use` block, named after the tool, with the
   tool input and the matching `tool_result` as outputs.
 - **Condense spans** (`condense_context`, CHAIN): one per context-condense
@@ -142,6 +144,11 @@ requests (e.g. a 403 host-validation error).
 
 ## Limitations
 
+- Legacy tasks (state files predating trace emission) store only an mtime,
+  with no `run_id`. When traces first turn on for such a task, the trace gate
+  has no run to attach to and creates a **fresh summary run** to host the
+  trace — so a task that already has a summary run from the old watcher gets
+  a second run.
 - Post-hoc only (not real-time streaming)
 - One summary run per task; traces are snapshots of the conversation
 - Parses Roo-Code's internal JSON schema — may break on version upgrades

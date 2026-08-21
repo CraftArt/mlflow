@@ -27,6 +27,13 @@ class WatcherState:
         e = self._data.get(task_id)
         if isinstance(e, dict):
             return e
+        if isinstance(e, (int, float)):
+            # Legacy scalar entry: seed the mtime so the new dict-based
+            # setters (set_run_id / set_snapshot_key / set_last_trace_id)
+            # preserve it. Without this, a setter would replace the scalar
+            # with a dict lacking "mtime", and the next flush would see no
+            # mtime and re-log the task as a NEW summary run.
+            return {"mtime": float(e)}
         return {}
 
     def _mtime(self, task_id: str) -> float | None:

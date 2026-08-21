@@ -116,8 +116,10 @@ def test_smoke_end_to_end(roo_storage: Path):
 
     # Verify a trace snapshot was emitted and linked to the run.
     # MLflow exports traces asynchronously (AsyncTraceExportQueue), so the
-    # trace may not have reached the server by the time we query. Poll for it
-    # with a bounded timeout instead of asserting on the first response.
+    # trace may not have reached the server by the time we query.
+    # flush=True flushes pending async trace writes before searching, making
+    # the assertion deterministic; the bounded poll remains as a fallback in
+    # case flush does not fully sync server-side.
     exp = mlflow.get_experiment_by_name("roocode-smoke-test")
     traces = []
     deadline = time.time() + 30
@@ -126,6 +128,7 @@ def test_smoke_end_to_end(roo_storage: Path):
             experiment_ids=[exp.experiment_id],
             run_id=run["run_id"],
             return_type="list",
+            flush=True,
         )
         if traces:
             break
